@@ -1,0 +1,145 @@
+---
+title: "Final Project: Regularization Paths for Generalized Linear Models via Coordinate Descent"
+pagetitle: "STAT 206 - Final Project"
+author: "Christopher Guan"
+date: "2025-12-12"
+engine: julia
+julia:
+  exeflags: ["--project=@."]
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    toc-location: left
+    page-layout: full
+    embed-resources: true
+    format-links: false
+error: true
+editor:
+  render-on-save: false
+---
+
+```{julia}
+import Pkg
+Pkg.status()
+```
+
+```{julia}
+versioninfo()
+```
+
+```{julia}
+using LinearAlgebra, BenchmarkTools, LaTeXStrings
+using Plots, Random, Statistics, Distributions, RDatasets
+
+
+include("my_GLMnet.jl")
+using .my_glmnet
+using GLMNet, Lasso
+
+```
+
+# Introduction
+
+"Regularization Paths for Generalized Linear Models via Coordinate Descent" by Friedman et al. (2010) is the seminal paper that created glmnet. This paper introduces a fast and efficient method for fitting generalized linear models (GLM) by utilizing cyclical coordinate descent, which has become the standrd for fitting lasso and elastic-net models. For my project, I will be implementing this paper's algorithm in `Julia`.
+I separated the algorithm into 3 sections: computing the regularization paths, cross validation, and selecting a model of best fit. In the `glmnet` package, the authors purposefully avoided the last step, as the first step provides all possible paths and the second gives a suggestion. However, I felt it was fitting to complete add a final model fitting to return a complete model for my own implementation.
+
+# Code Demonstration
+I will use the "Boston Housing Prices" data set to demonstrate my code.
+```{julia}
+boston = dataset("MASS", "Boston")
+x = Matrix(boston[:, Not(:MedV)])
+y = boston[!, :MedV];
+```
+
+This is my implementation of the computing all regularization paths. `glm_path` has optional arguements for`alpha` for elastic-net models, `k` to determine the maximum number of $\lambda$ wanted, and `stopearly`, `min_diff`, and `max_dev` to modify early stopping condtions.
+```{julia}
+my_path = my_glmnet.glm_path(x, y)
+```
+
+```{julia}
+betaNorm = [norm(x, 1) for x in eachslice(my_path.beta,dims=2)];
+
+plot(betaNorm, my_path.beta', xlabel=L"\| \beta \|_1",ylabel=L"\beta_i", legend = false)
+```
+There are two `predict` functions. Running `predict` on a path will give all predictions for all $\lambda s$. Running it on a model structure will only return the path for the $\lambda$ chosen by the model.
+```{julia}
+data = [0.00632, 18.0, 2.31, 0.0, 0.538, 6.575, 65.2, 4.09, 1.0, 296.0, 15.3, 396.9, 4.98]
+
+my_glmnet.predict(my_path, data)
+```
+
+For my cross validation function, the extra arguements are `k` to specify how many folds to create and `alpha`.
+```{julia}
+my_cv = my_glmnet.cross_validate(x, y)
+```
+
+```{julia}
+plot(my_cv.lambda, my_cv.mean_error, xscale=:log10, legend=false, yerror=my_cv.std_error,xlabel=L"\lambda",ylabel="loss")
+vline!([my_cv.lambda_min])
+```
+There are 2 ways to fit a model. If a `x` matrix and `y` result vector is provided, the function will run cross validation and fit the model using the results. If a `CrossVal` object is passed into the function, it will directly use that the determine the model.
+```{julia}
+my_model = my_glmnet.fit(my_cv)
+```
+
+```{julia}
+my_glmnet.predict(my_model, data)
+```
+
+# Benchmarks and Comparisions
+
+In this section, I will compare my algorithm with `glmnet.jl`, which is a wrapper for the original glmnet, and `Lasso.jl`, which is a pure Julia implemntation.
+
+## Comparing Results
+```{julia}
+glmnet_path = glmnet(x, y)
+```
+
+```{julia}
+betaNorm = [norm(x, 1) for x in eachslice(glmnet_path.betas,dims=2)];
+
+plot(betaNorm, glmnet_path.betas', xlabel=L"\| \beta \|_1",ylabel=L"\beta_i", legend = false)
+```
+
+```{julia}
+fit(LassoPath, x, y)
+```
+
+```{julia}
+glmnet_cv = glmnetcv(x, y)  
+```
+
+```{julia}
+plot(glmnet_cv.lambda, glmnet_cv.meanloss, xscale=:log10, legend=false, yerror=glmnet_cv.stdloss,xlabel=L"\lambda",ylabel="loss")
+vline!([lambdamin(glmnet_cv)])
+```
+
+## Comparing benchmarks
+```{julia}
+@benchmark my_glmnet.glm_path(x, y)
+```
+
+```{julia}
+@benchmark glmnet(x, y)
+```
+
+```{julia}
+@benchmark my_glmnet.cross_validate(x, y)
+```
+
+```{julia}
+@benchmark glmnetcv(x, y)  
+```
+
+```{julia}
+@benchmark my_glmnet.fit(x, y) 
+```
+
+```{julia}
+@benchmark my_glmnet.fit(my_cv) 
+```
+
+# Discussion
+
+The results from `glmnet` and `lasso` are very similar to mine, implying my the algoirthm in my implementation is correct. Additionally, when looking at the benchmarks, my implementation was close if not exceeded the memory performance of the other implementations. However, my time performance is on magnitudes worse. This is quite bad. This does seem to mean the other implementation have struck a balance between memory saving and computational efficiency. From my testing, the vast majority of my performance is taken up the coordinate descent step, meaning that part is terribly optimized. Finally, I tried to implment logistic regression fitting but that was going catastrophically, so I removed that functionality.
